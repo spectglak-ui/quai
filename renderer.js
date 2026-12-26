@@ -1,0 +1,129 @@
+const $ = id => document.getElementById(id);
+const el = (tag, text, props) => Object.assign(document.createElement(tag), { textContent: text }, props);
+const off = new Set();
+let S, dir, st;
+const current = () => S.projects.find(p => p.dir === dir);
+
+function log(text, error) { $('log').textContent = text; $('log').className = error ? 'err' : ''; }
+async function run(label, fn) {
+  document.body.classList.add('busy');
+  log(label + '…');
+  try { await fn(); log(label + ' : terminé.'); }
+  catch (e) { log(e.message.replace(/^Error invoking.*?Error: /, ''), true); }
+  finally { document.body.classList.remove('busy'); await load().catch(e => log(e.message, true)); }
+}
+
+async function load() {
+  S = await api('init');
+  $('account').textContent = S.user ? `${S.user.login} (se déconnecter)` : 'Se connecter à GitHub';
+  $('clientId').value ||= S.clientId || '';
+  if (!current()) dir = S.projects[0]?.dir;
+  $('projects').replaceChildren(...S.projects.map(p => el('button', p.name, {
+    className: p.dir === dir ? 'active' : '', title: p.dir,
+    onclick: () => { dir = p.dir; off.clear(); $('message').value = ''; load().catch(e => log(e.message, true)); }
+  })));
+  $('work').hidden = !dir;
+  $('empty').hidden = !!dir;
+  if (!dir) return;
+  const p = current();
+  st = null;
+  st = await api('status', dir);
+  $('title').textContent = p.name;
+  $('branch').textContent = `Branche ${st.branch}` + (st.behind ? `, ${st.behind} commit(s) à récupérer` : '');
+  $('slug').textContent = st.slug || '';
+  $('slug').hidden = !st.slug;
+  $('publish').hidden = !!st.remote;
+  $('rFiles').textContent = st.files.length;
+  $('rAhead').textContent = st.ahead;
+  $('rTag').textContent = st.lastTag || 'aucun';
+  $('prefix').value = p.prefix;
+  $('type').value = p.type;
+  document.querySelectorAll('[name=os]').forEach(c => c.checked = p.os.includes(c.value));
+  const names = { '?': 'Nouveau', M: 'Modifié', D: 'Supprimé', R: 'Renommé', A: 'Ajouté', U: 'Conflit' };
+  $('files').replaceChildren(...st.files.map(f => {
+    const label = el('label', '');
+    const box = el('input', '', { type: 'checkbox', checked: !off.has(f.path), onchange: () => box.checked ? off.delete(f.path) : off.add(f.path) });
+    label.append(box, el('small', names[f.code.trim()[0]] || f.code), el('span', f.path));
+    return label;
+  }));
+  if (!st.files.length) $('files').textContent = 'Rien à commiter.';
+  showRuns();
+  showTag();
+}
+
+const state = r => r.status !== 'completed' ? 'En cours' : r.conclusion === 'success' ? 'Réussi' : 'Échec';
+function showRuns() {
+  $('rBuild').textContent = st.runs[0] ? state(st.runs[0]) : 'aucun';
+  $('runs').replaceChildren(...st.runs.map(r => el('button', `${state(r)} : ${r.head_branch}`, { type: 'button', onclick: () => api('open', r.html_url) })));
+}
+function nextTag() {
+  const p = current();
+  const v = st.lastTag.slice(p.prefix.length).match(/^(\d+)\.(\d+)\.(\d+)/)?.slice(1).map(Number) || [0, 0, 0];
+  const i = ['major', 'minor', 'patch'].indexOf($('bump').value);
+  v[i]++;
+  v.fill(0, i + 1);
+  return p.prefix + v.join('.');
+}
+function showTag() { if (st) $('release').textContent = 'Publier ' + nextTag(); }
+
+async function commit() {
+  const files = st.files.filter(f => !off.has(f.path));
+  await api('commit', dir, files, $('message').value, files.length === st.files.length);
+  $('message').value = '';
+}
+$('refresh').onclick = () => run('Statut', async () => {});
+$('pull').onclick = () => run('Pull', () => api('pull', dir));
+$('commit').onclick = () => run('Commit', commit);
+$('push').onclick = () => run('Push', () => api('push', dir));
+$('both').onclick = () => run('Commit et push', async () => { await commit(); await api('push', dir); });
+$('publish').onclick = () => run('Création du dépôt', () => api('publish', dir));
+$('add').onclick = () => run('Ajout', async () => { dir = await api('add') || dir; });
+$('remove').onclick = () => run('Retrait', () => api('remove', dir));
+$('slug').onclick = () => api('open', 'https://github.com/' + st.slug);
+$('bump').onchange = showTag;
+const saveConfig = () => run('Configuration', () => api('config', dir, {
+  prefix: $('prefix').value, type: $('type').value,
+  os: [...document.querySelectorAll('[name=os]:checked')].map(c => c.value)
+}));
+document.querySelectorAll('#prefix,#type,[name=os]').forEach(c => c.onchange = saveConfig);
+$('wf').onclick = () => run('Workflow (pense à le commiter)', () => api('workflow', dir));
+$('release').onclick = () => {
+  const tag = nextTag();
+  if (confirm(`Créer et pousser le tag ${tag} ? GitHub lancera le build.`)) run('Publication ' + tag, () => api('release', dir, tag));
+};
+
+$('account').onclick = () => S.user ? run('Déconnexion', () => api('logout')) : $('login').showModal();
+$('device').onclick = () => run('Connexion', async () => {
+  const d = await api('deviceStart', $('clientId').value.trim());
+  $('code').textContent = d.user_code;
+  await api('deviceWait', d);
+  $('code').textContent = '';
+  $('login').close();
+});
+$('tokenOk').onclick = () => run('Connexion', async () => {
+  await api('token', $('token').value);
+  $('token').value = '';
+  $('login').close();
+});
+
+$('cloneBtn').onclick = () => run('Liste des dépôts', async () => {
+  const repos = await api('repos');
+  const draw = () => $('repos').replaceChildren(...repos
+    .filter(r => r.name.toLowerCase().includes($('filter').value.toLowerCase()))
+    .map(r => el('button', r.name, { type: 'button', onclick: () => {
+      $('clone').close();
+      run('Clonage', async () => { dir = await api('clone', r.url, r.name.split('/')[1]) || dir; });
+    } })));
+  $('filter').oninput = draw;
+  draw();
+  $('clone').showModal();
+});
+
+// Suit les builds en cours sans toucher au message ni aux cases cochées.
+setInterval(async () => {
+  if (st?.runs.some(r => r.status !== 'completed')) {
+    const id = dir, fresh = await api('status', id).catch(() => null);
+    if (fresh && id === dir) { st.runs = fresh.runs; showRuns(); }
+  }
+}, 20000);
+load().catch(e => log(e.message, true));

@@ -1,0 +1,33 @@
+{
+  "name": "quai",
+  "version": "0.1.0",
+  "description": "Gestionnaire de dépôts GitHub par projet",
+  "main": "main.js",
+  "scripts": {
+    "start": "electron .",
+    "dist": "electron-builder"
+  },
+  "devDependencies": {
+    "electron": "45.8.2",
+    "electron-builder": "26.18.0"
+  },
+  "build": {
+    "appId": "fr.quai.app",
+    "productName": "Quai",
+    "files": [
+      "*.js",
+      "*.html",
+      "*.png"
+    ],
+    "win": {
+      "target": "nsis"
+    },
+    "mac": {
+      "target": "dmg"
+    },
+    "linux": {
+      "target": "AppImage"
+    },
+    "icon": "icon.png"
+  }
+}

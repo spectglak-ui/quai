@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="fr"><head><meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'unsafe-inline'">
+<title>Quai</title>
+<style>
+:root{color-scheme:light dark;--bg:#f3f5f2;--card:#fff;--ink:#122f39;--mute:#53686f;--line:#d6dedb;--accent:#e4572e;--btn:#bf421d;--on:#fff}
+@media(prefers-color-scheme:dark){:root{--bg:#0c2029;--card:#122f39;--ink:#f3f5f2;--mute:#9fb3b9;--line:#2b4a55;--btn:#e4572e;--on:#0c2029}}
+#brand{display:flex;align-items:center;gap:10px;margin-bottom:8px}
+*{box-sizing:border-box}
+body{margin:0;height:100vh;display:grid;grid-template-columns:240px 1fr;background:var(--bg);color:var(--ink);font:14px/1.45 "Segoe UI Variable Text",system-ui,sans-serif}
+aside,main{overflow:auto;padding:18px}aside{background:var(--card);border-right:1px solid var(--line)}
+h1{font-size:24px;margin:0}h2{font-size:15px;margin:0 0 10px}
+button,input,select,textarea{font:inherit;color:inherit;background:var(--card);border:1px solid var(--line);border-radius:6px;padding:7px 11px}
+button{cursor:pointer}button.go{background:var(--btn);border-color:var(--btn);color:var(--on);font-weight:600}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.busy button{pointer-events:none;opacity:.5}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:10px 0}
+#projects button,#repos button{display:block;width:100%;text-align:left;margin-bottom:4px;border-color:transparent}
+#projects button.active{border-color:var(--accent);font-weight:600}
+#rail{display:grid;grid-template-columns:repeat(4,1fr);margin:24px 0}
+#rail div{border-top:4px solid var(--accent);padding-top:10px;position:relative;color:var(--mute)}
+#rail div::before{content:"";position:absolute;top:-9px;left:0;width:14px;height:14px;border-radius:50%;background:var(--bg);border:3px solid var(--accent)}
+#rail b{display:block;font-size:18px;color:var(--ink)}
+.cols{display:grid;grid-template-columns:3fr 2fr;gap:20px}
+section{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:16px}
+#files{max-height:260px;overflow:auto}#files label{display:flex;gap:8px;padding:3px 0;word-break:break-all}
+#files small{width:70px;flex:none;color:var(--mute)}
+textarea{width:100%;min-height:70px}
+#log{white-space:pre-wrap;margin-top:14px;color:var(--mute)}#log.err{color:#d4483b}
+dialog{background:var(--bg);color:var(--ink);border:1px solid var(--line);border-radius:10px;width:440px}
+[hidden]{display:none!important}
+</style></head><body>
+<aside>
+  <div id="brand"><img src="icon.png" alt="" width="52"><picture><source srcset="mot-clair.png" media="(prefers-color-scheme: dark)"><img src="mot.png" alt="Quai" height="38"></picture></div>
+  <div class="row"><button id="account"></button></div>
+  <div id="projects"></div>
+  <div class="row"><button id="add">Ajouter un dossier</button><button id="cloneBtn">Cloner un dépôt</button></div>
+</aside>
+<main>
+  <p id="empty">Ajoute un dossier de projet ou clone un dépôt pour commencer.</p>
+  <div id="work" hidden>
+    <h1 id="title"></h1>
+    <div class="row"><span id="branch"></span><button id="slug"></button><button id="publish">Créer le dépôt privé sur GitHub</button><button id="remove">Retirer de la liste</button></div>
+    <div id="rail"><div><b id="rFiles"></b>à commiter</div><div><b id="rAhead"></b>à pousser</div><div><b id="rTag"></b>dernier tag</div><div><b id="rBuild"></b>dernier build</div></div>
+    <div class="cols">
+      <section><h2>Changements</h2><div id="files"></div>
+        <textarea id="message" placeholder="Décris tes changements"></textarea>
+        <div class="row"><button id="refresh">Statut</button><button id="pull">Pull</button><button id="commit">Commit</button><button id="push">Push</button><button id="both" class="go">Commit et push</button></div>
+      </section>
+      <section><h2>Version et installateurs</h2>
+        <div class="row">Préfixe du tag <input id="prefix" size="4" placeholder="v" title="Lettres seulement : le numéro de version s’ajoute tout seul."><select id="bump"><option value="patch">Correctif</option><option value="minor">Mineure</option><option value="major">Majeure</option></select></div>
+        <div class="row"><select id="type"><option value="electron">Electron</option><option value="tauri">Tauri</option><option value="python">Python (exécutable)</option></select></div>
+        <div class="row"><label><input type="checkbox" name="os" value="windows">Windows</label><label><input type="checkbox" name="os" value="macos">macOS</label><label><input type="checkbox" name="os" value="ubuntu">Linux</label></div>
+        <div class="row"><button id="wf">Créer le workflow</button><button id="release" class="go"></button></div>
+        <div id="runs"></div>
+      </section>
+    </div>
+  </div>
+  <div id="log" role="status"></div>
+</main>
+<dialog id="login"><form method="dialog"><h2>Connexion à GitHub</h2>
+  <div class="row"><input id="clientId" placeholder="Client ID de ton OAuth App"><button type="button" id="device" class="go">Se connecter</button></div>
+  <h1 id="code"></h1>
+  <div class="row"><input id="token" type="password" placeholder="Ou colle un jeton (repo, workflow)"><button type="button" id="tokenOk">Valider</button></div>
+  <button>Fermer</button></form></dialog>
+<dialog id="clone"><form method="dialog"><h2>Cloner un dépôt</h2><input id="filter" placeholder="Filtrer"><div id="repos"></div><button>Fermer</button></form></dialog>
+<script src="renderer.js"></script>
+</body></html>
