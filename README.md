@@ -1,6 +1,6 @@
 # Quai
 
-<img width="512" height="512" alt="icon" src="https://github.com/user-attachments/assets/0c639713-b1a4-452c-b1bf-07803d338b97" />
+<img width="500" height="500" alt="icon" src="https://github.com/user-attachments/assets/0c639713-b1a4-452c-b1bf-07803d338b97" />
 
 ## Lancer
 Il faut Git et Node.js 24.
