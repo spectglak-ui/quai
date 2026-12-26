@@ -28,19 +28,20 @@ section{background:var(--card);border:1px solid var(--line);border-radius:10px;p
 textarea{width:100%;min-height:70px}
 #log{white-space:pre-wrap;margin-top:14px;color:var(--mute)}#log.err{color:#d4483b}
 dialog{background:var(--bg);color:var(--ink);border:1px solid var(--line);border-radius:10px;width:440px}
+#help{width:600px;max-height:85vh}#help li{margin-bottom:4px}summary{cursor:pointer;font-weight:600;padding:6px 0}
 [hidden]{display:none!important}
 </style></head><body>
 <aside>
   <div id="brand"><img src="icon.png" alt="" width="52"><picture><source srcset="mot-clair.png" media="(prefers-color-scheme: dark)"><img src="mot.png" alt="Quai" height="38"></picture></div>
   <div class="row"><button id="account"></button></div>
   <div id="projects"></div>
-  <div class="row"><button id="add">Ajouter un dossier</button><button id="cloneBtn">Cloner un dépôt</button></div>
+  <div class="row"><button id="add">Ajouter un dossier</button><button id="cloneBtn">Cloner un dépôt</button><button id="helpBtn">Aide et guide</button></div>
 </aside>
 <main>
   <p id="empty">Ajoute un dossier de projet ou clone un dépôt pour commencer.</p>
   <div id="work" hidden>
     <h1 id="title"></h1>
-    <div class="row"><span id="branch"></span><button id="slug"></button><button id="publish">Créer le dépôt privé sur GitHub</button><button id="remove">Retirer de la liste</button></div>
+    <div class="row"><span id="branch"></span><button id="slug"></button><select id="vis"><option value="private">Privé</option><option value="public">Public</option></select><button id="publish">Créer le dépôt GitHub</button><button id="visibility"></button><button id="remove">Retirer de la liste</button></div>
     <div id="rail"><div><b id="rFiles"></b>à commiter</div><div><b id="rAhead"></b>à pousser</div><div><b id="rTag"></b>dernier tag</div><div><b id="rBuild"></b>dernier build</div></div>
     <div class="cols">
       <section><h2>Changements</h2><div id="files"></div>
@@ -49,8 +50,8 @@ dialog{background:var(--bg);color:var(--ink);border:1px solid var(--line);border
       </section>
       <section><h2>Version et installateurs</h2>
         <div class="row">Préfixe du tag <input id="prefix" size="4" placeholder="v" title="Lettres seulement : le numéro de version s’ajoute tout seul."><select id="bump"><option value="patch">Correctif</option><option value="minor">Mineure</option><option value="major">Majeure</option></select></div>
-        <div class="row"><select id="type"><option value="electron">Electron</option><option value="tauri">Tauri</option><option value="python">Python (exécutable)</option></select></div>
-        <div class="row"><label><input type="checkbox" name="os" value="windows">Windows</label><label><input type="checkbox" name="os" value="macos">macOS</label><label><input type="checkbox" name="os" value="ubuntu">Linux</label></div>
+        <div class="row"><select id="type"><option value="electron">Electron</option><option value="tauri">Tauri</option><option value="python">Python (exécutable)</option><option value="android">Android (APK)</option><option value="web">Site web (GitHub Pages)</option></select></div>
+        <div class="row" id="osRow"><label><input type="checkbox" name="os" value="windows">Windows</label><label><input type="checkbox" name="os" value="macos">macOS</label><label><input type="checkbox" name="os" value="ubuntu">Linux</label></div>
         <div class="row"><button id="wf">Créer le workflow</button><button id="release" class="go"></button></div>
         <div id="runs"></div>
       </section>
@@ -64,5 +65,15 @@ dialog{background:var(--bg);color:var(--ink);border:1px solid var(--line);border
   <div class="row"><input id="token" type="password" placeholder="Ou colle un jeton (repo, workflow)"><button type="button" id="tokenOk">Valider</button></div>
   <button>Fermer</button></form></dialog>
 <dialog id="clone"><form method="dialog"><h2>Cloner un dépôt</h2><input id="filter" placeholder="Filtrer"><div id="repos"></div><button>Fermer</button></form></dialog>
+<dialog id="help"><form method="dialog"><h2>Pour ce projet, maintenant</h2><ol id="next"></ol>
+<h2>Guide</h2>
+<details><summary>Nouveau projet (une seule fois)</summary><ol><li>« Ajouter un dossier ».</li><li>Choisir Privé ou Public, puis « Créer le dépôt GitHub ».</li><li>Écrire un message, puis « Commit et push ».</li></ol></details>
+<details><summary>Mettre à jour un projet</summary><ol><li>« Pull » si tu as modifié le projet ailleurs.</li><li>Modifier tes fichiers, puis « Statut ».</li><li>Écrire un message, puis « Commit et push ».</li></ol></details>
+<details><summary>Logiciel PC (Electron, Tauri, Python)</summary><ol><li>Choisir le type et les systèmes.</li><li>« Créer le workflow » puis « Commit et push » (une seule fois).</li><li>Choisir Correctif (0.9.0 → 0.9.1), Mineure (→ 0.10.0) ou Majeure (→ 1.0.0).</li><li>« Publier », attendre « Réussi », puis ouvrir la page Releases sur GitHub.</li></ol></details>
+<details><summary>Application Android (APK)</summary><ol><li>Choisir le type Android.</li><li>« Créer le workflow » puis « Commit et push ».</li><li>« Publier » : l’APK arrive dans Releases.</li></ol><p>APK de test : désinstalle l’ancien avant d’installer le nouveau. Le Play Store demande une version signée avec ta clé.</p></details>
+<details><summary>Site web</summary><ol><li>Choisir le type Site web.</li><li>« Créer le workflow » puis « Commit et push ».</li><li>Chaque push met ensuite le site à jour.</li></ol><p>Un dépôt privé demande un abonnement GitHub payant pour Pages. En cas d’échec : Settings, Pages, Source « GitHub Actions ». Avec Vite, règle base: './'.</p></details>
+<details><summary>Projet qui a déjà son workflow</summary><p>Ne crée pas de nouveau workflow : « Commit et push », puis « Publier ».</p></details>
+<details><summary>Un message rouge ?</summary><p>Lis la première ligne, vérifie que tu es connecté, puis clique sur « Statut ».</p></details>
+<button>Fermer</button></form></dialog>
 <script src="renderer.js"></script>
 </body></html>

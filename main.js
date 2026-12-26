@@ -21,10 +21,10 @@ function git(cwd, ...args) {
     (e, out, err) => e ? ko(new Error((err || out || e.message).trim())) : ok(out)));
 }
 
-async function gh(route, body) {
+async function gh(route, body, method = body ? 'POST' : 'GET') {
   if (!token) throw new Error('Connecte d’abord ton compte GitHub.');
   const r = await fetch('https://api.github.com' + route, {
-    method: body ? 'POST' : 'GET', body: body && JSON.stringify(body),
+    method, body: body && JSON.stringify(body),
     headers: { Authorization: 'Bearer ' + token, Accept: 'application/vnd.github+json' }
   });
   const data = await r.json().catch(() => ({}));
@@ -51,23 +51,98 @@ const project = dir => {
   return p;
 };
 const has = (dir, f) => fs.existsSync(path.join(dir, f));
+const read = (dir, f) => has(dir, f) ? fs.readFileSync(path.join(dir, f), 'utf8') : '';
+const detect = dir => has(dir, 'src-tauri') ? 'tauri'
+  : has(dir, 'gradlew') || has(dir, 'android/gradlew') ? 'android'
+  : read(dir, 'package.json').includes('"electron"') ? 'electron'
+  : has(dir, 'package.json') || has(dir, 'index.html') ? 'web' : 'python';
+const workflows = dir => has(dir, '.github/workflows') ? fs.readdirSync(path.join(dir, '.github/workflows')).filter(f => /\.ya?ml$/.test(f)) : [];
+const slugOf = async dir => (await git(dir, 'remote', 'get-url', 'origin').catch(() => '')).trim().match(/github\.com[:/](.+?\/.+?)(?:\.git)?\/?$/)?.[1];
+const semver = (tag, prefix) => tag.startsWith(prefix) && /^\d+\.\d+(\.\d+)?$/.test(tag.slice(prefix.length)) ? tag.slice(prefix.length).split('.').map(Number) : null;
+const compare = (a, b) => a[0] - b[0] || a[1] - b[1] || (a[2] || 0) - (b[2] || 0);
+const pkgVersion = dir => { try { return JSON.parse(read(dir, 'package.json')).version || ''; } catch { return ''; } };
+function setVersion(dir, v) {
+  if (!pkgVersion(dir) || pkgVersion(dir) === v) return false;
+  fs.writeFileSync(path.join(dir, 'package.json'), read(dir, 'package.json').replace(/("version"\s*:\s*")[^"]*(")/, (m, a, b) => a + v + b));
+  if (has(dir, 'package-lock.json')) {
+    const lock = JSON.parse(read(dir, 'package-lock.json'));
+    lock.version = v;
+    if (lock.packages?.['']) lock.packages[''].version = v;
+    fs.writeFileSync(path.join(dir, 'package-lock.json'), JSON.stringify(lock, null, 2) + '\n');
+  }
+  return true;
+}
+
 function register(dir) {
   if (!cfg.projects.some(p => p.dir === dir)) cfg.projects.push({
     dir, name: path.basename(dir), prefix: 'v', os: ['windows'],
-    type: has(dir, 'src-tauri') ? 'tauri' : has(dir, 'package.json') ? 'electron' : 'python'
+    type: detect(dir)
   });
   save();
   return dir;
 }
 const choose = async () => (await dialog.showOpenDialog(win, { properties: ['openDirectory', 'createDirectory'] })).filePaths[0];
 
-function workflow({ type, os, prefix }) {
+function workflow({ type, os, prefix }, branch) {
+  if (type === 'web') return `name: Site web
+on:
+  push:
+    branches: ['${branch}']
+  workflow_dispatch:
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+jobs:
+  site:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: \${{ steps.deploy.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with: { node-version: 24 }
+      - shell: bash
+        run: |
+          mkdir "$RUNNER_TEMP/site"
+          if [ -f package.json ]; then
+            npm install
+            npm run build
+            for d in dist build out; do
+              if [ -d $d ]; then cp -r $d/. "$RUNNER_TEMP/site"; break; fi
+            done
+          else
+            rsync -a --exclude .git --exclude .github ./ "$RUNNER_TEMP/site"
+          fi
+          test -f "$RUNNER_TEMP/site/index.html"
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: \${{ runner.temp }}/site
+      - id: deploy
+        uses: actions/deploy-pages@v5
+`;
   const version = `\${GITHUB_REF_NAME#${prefix}}`;
   const node = `      - uses: actions/setup-node@v7
         with: { node-version: 24 }
       - run: npm install
 `;
   const steps = {
+    android: `      - uses: actions/setup-java@v6
+        with: { distribution: temurin, java-version: 21 }
+      - uses: actions/setup-node@v7
+        with: { node-version: 24 }
+      - shell: bash
+        run: |
+          TASK=assembleDebug
+          if [ -f package.json ]; then
+            npm install
+            grep -q '"react-native"' package.json && TASK=assembleRelease
+          fi
+          if ls capacitor.config.* >/dev/null 2>&1; then npx cap sync android; fi
+          if [ -d android ]; then cd android; fi
+          chmod +x gradlew
+          ./gradlew $TASK`,
     electron: `${node}      - shell: bash
         run: |
           npm version "${version}" --no-git-tag-version --allow-same-version
@@ -85,6 +160,7 @@ ${node}      - shell: bash
           pyinstaller --onefile --windowed --name "app-$RUNNER_OS" main.py`
   };
   const found = {
+    android: '. -path "*/outputs/apk/*" -name "*.apk"',
     electron: 'dist -maxdepth 1 -type f \\( -name "*.exe" -o -name "*.dmg" -o -name "*.AppImage" \\)',
     tauri: 'src-tauri/target/release/bundle -type f \\( -name "*.exe" -o -name "*.msi" -o -name "*.dmg" -o -name "*.deb" -o -name "*.AppImage" \\)',
     python: 'dist -maxdepth 1 -type f'
@@ -100,7 +176,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [${os.map(o => o + '-latest').join(', ')}]
+        os: [${(type === 'android' ? ['ubuntu'] : os).map(o => o + '-latest').join(', ')}]
     runs-on: \${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7
@@ -168,11 +244,17 @@ const actions = {
     if (!head.includes('...')) ahead = +(await git(dir, 'rev-list', '--count', 'HEAD').catch(() => 0));
     const behind = +(head.match(/behind (\d+)/)?.[1] || 0);
     const branch = (await git(dir, 'branch', '--show-current')).trim();
-    const lastTag = (await git(dir, 'tag', '--list', p.prefix + '*', '--sort=-v:refname')).split('\n')[0];
     const remote = await git(dir, 'remote', 'get-url', 'origin').then(s => s.trim(), () => '');
-    const slug = remote.match(/github\.com[:/](.+?\/.+?)(?:\.git)?\/?$/)?.[1];
-    const runs = slug && token ? await gh(`/repos/${slug}/actions/runs?per_page=5`).then(d => d.workflow_runs, () => []) : [];
-    return { files, ahead, behind, branch, lastTag, remote, slug, runs };
+    // Tags locaux et distants ; seuls ceux au format préfixe + X.Y.Z comptent.
+    const online = remote ? await git(dir, 'ls-remote', '--tags', '--refs', 'origin').catch(() => '') : '';
+    const tags = [...(await git(dir, 'tag')).split(/\r?\n/), ...online.split('\n').map(l => l.split('refs/tags/')[1]?.trim())]
+      .filter(t => t && semver(t, p.prefix))
+      .sort((a, b) => compare(semver(b, p.prefix), semver(a, p.prefix)));
+    const slug = await slugOf(dir);
+    const api = slug && token;
+    const runs = api ? await gh(`/repos/${slug}/actions/runs?per_page=5`).then(d => d.workflow_runs, () => []) : [];
+    const priv = api ? await gh(`/repos/${slug}`).then(d => d.private, () => null) : null;
+    return { files, ahead, behind, branch, lastTag: tags[0] || '', remote, slug, runs, priv, pkg: pkgVersion(dir), workflows: workflows(dir) };
   },
   async commit(dir, files, message, all) {
     project(dir);
@@ -202,27 +284,38 @@ const actions = {
     await git(dir, 'rev-parse', '--verify', 'HEAD').catch(() => { throw new Error('Rien à pousser : fais d’abord un commit.'); });
     await git(dir, 'push', '-u', 'origin', 'HEAD');
   },
-  async publish(dir) {
-    const r = await gh('/user/repos', { name: project(dir).name.replace(/[^\w.-]+/g, '-'), private: true });
+  async publish(dir, priv) {
+    const r = await gh('/user/repos', { name: project(dir).name.replace(/[^\w.-]+/g, '-'), private: priv });
     await git(dir, 'remote', 'add', 'origin', r.clone_url);
   },
+  visibility: (slug, priv) => gh('/repos/' + slug, { private: priv }, 'PATCH'),
   config(dir, c) {
     Object.assign(project(dir), { type: c.type, os: c.os.length ? c.os : ['windows'], prefix: cleanPrefix(c.prefix) });
     save();
   },
   async workflow(dir) {
-    const p = project(dir), target = path.join(dir, '.github', 'workflows', 'build.yml');
-    if (fs.existsSync(target)) {
-      const { response } = await dialog.showMessageBox(win, { message: 'Remplacer le build.yml existant ?', buttons: ['Annuler', 'Remplacer'] });
+    const p = project(dir), name = p.type === 'web' ? 'site.yml' : 'build.yml';
+    const existing = workflows(dir);
+    if (existing.length) {
+      const { response } = await dialog.showMessageBox(win, {
+        message: `Ce projet a déjà : ${existing.join(', ')}`,
+        detail: `S’il construit déjà tes versions, garde-le. Continuer écrit ${name} (et le remplace s’il existe).`,
+        buttons: ['Annuler', 'Écrire ' + name]
+      });
       if (response !== 1) return;
     }
-    fs.mkdirSync(path.dirname(target), { recursive: true });
-    fs.writeFileSync(target, workflow(p));
+    const branch = (await git(dir, 'branch', '--show-current')).trim() || 'main';
+    fs.mkdirSync(path.join(dir, '.github', 'workflows'), { recursive: true });
+    fs.writeFileSync(path.join(dir, '.github', 'workflows', name), workflow(p, branch));
+    const slug = await slugOf(dir);
+    if (p.type === 'web' && slug) await gh(`/repos/${slug}/pages`, { build_type: 'workflow' }).catch(() => {});
   },
   async release(dir, tag) {
-    project(dir);
-    if (!(await git(dir, 'ls-files', '.github/workflows/build.yml'))) throw new Error('Crée le workflow et commite-le avant de publier.');
+    const p = project(dir);
+    if (!(await git(dir, 'ls-files', '.github/workflows'))) throw new Error('Crée le workflow et commite-le avant de publier.');
     if (await git(dir, 'status', '--porcelain')) throw new Error('Commite tes changements avant de publier.');
+    const v = tag.slice(p.prefix.length);
+    if (setVersion(dir, v)) await git(dir, 'commit', '-am', 'Version ' + v);
     await git(dir, 'push', '-u', 'origin', 'HEAD');
     await git(dir, 'tag', '-a', tag, '-m', tag);
     await git(dir, 'push', 'origin', tag).catch(async e => { await git(dir, 'tag', '-d', tag); throw e; });

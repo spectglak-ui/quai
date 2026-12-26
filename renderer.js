@@ -32,7 +32,11 @@ async function load() {
   $('branch').textContent = `Branche ${st.branch}` + (st.behind ? `, ${st.behind} commit(s) à récupérer` : '');
   $('slug').textContent = st.slug || '';
   $('slug').hidden = !st.slug;
-  $('publish').hidden = !!st.remote;
+  $('publish').hidden = $('vis').hidden = !!st.remote;
+  $('visibility').hidden = st.priv == null;
+  $('visibility').textContent = st.priv ? 'Dépôt privé' : 'Dépôt public';
+  $('release').hidden = $('bump').hidden = p.type === 'web';
+  $('osRow').hidden = p.type === 'web' || p.type === 'android';
   $('rFiles').textContent = st.files.length;
   $('rAhead').textContent = st.ahead;
   $('rTag').textContent = st.lastTag || 'aucun';
@@ -58,11 +62,28 @@ function showRuns() {
 }
 function nextTag() {
   const p = current();
-  const v = st.lastTag.slice(p.prefix.length).match(/^(\d+)\.(\d+)\.(\d+)/)?.slice(1).map(Number) || [0, 0, 0];
+  const num = v => v.split('.').map(Number);
+  const last = st.lastTag ? num(st.lastTag.slice(p.prefix.length)) : null;
+  const pkg = /^\d+\.\d+\.\d+$/.test(st.pkg) ? num(st.pkg) : null;
+  // Une version de package.json plus récente que le dernier tag n'est pas encore publiée.
+  const fresh = pkg && (!last || (pkg[0] - last[0] || pkg[1] - last[1] || pkg[2] - (last[2] || 0)) > 0);
   const i = ['major', 'minor', 'patch'].indexOf($('bump').value);
+  if (fresh && i === 2) return p.prefix + st.pkg;
+  const base = fresh ? pkg : last || [0, 0, 0];
+  const v = [base[0], base[1], base[2] || 0];
   v[i]++;
   v.fill(0, i + 1);
   return p.prefix + v.join('.');
+}
+function nextSteps() {
+  const s = [], web = current().type === 'web';
+  if (!st.remote) s.push('Choisis Privé ou Public, puis « Créer le dépôt GitHub ».');
+  if (st.files.length) s.push('Décris tes changements, puis « Commit et push ».');
+  else if (st.ahead) s.push('Clique sur « Push ».');
+  if (web ? !st.workflows.includes('site.yml') : !st.workflows.length) s.push('« Créer le workflow », puis « Commit et push ».');
+  if (web) s.push('Ensuite, chaque push met le site à jour.');
+  else s.push(`Pour sortir une version : « Publier ${nextTag()} ».`);
+  return s;
 }
 function showTag() { if (st) $('release').textContent = 'Publier ' + nextTag(); }
 
@@ -76,7 +97,17 @@ $('pull').onclick = () => run('Pull', () => api('pull', dir));
 $('commit').onclick = () => run('Commit', commit);
 $('push').onclick = () => run('Push', () => api('push', dir));
 $('both').onclick = () => run('Commit et push', async () => { await commit(); await api('push', dir); });
-$('publish').onclick = () => run('Création du dépôt', () => api('publish', dir));
+$('publish').onclick = () => run('Création du dépôt', () => api('publish', dir, $('vis').value === 'private'));
+$('visibility').onclick = () => {
+  const priv = !st.priv;
+  const text = priv ? 'Passer le dépôt en privé ?' : 'Rendre le dépôt public ? Tout le code et l’historique seront visibles par tous : vérifie qu’il ne contient ni mot de passe ni clé.';
+  if (confirm(text)) run('Visibilité', () => api('visibility', st.slug, priv));
+};
+$('helpBtn').onclick = () => {
+  const list = st ? nextSteps() : ['Ajoute un dossier ou clone un dépôt.'];
+  $('next').replaceChildren(...list.map(t => el('li', t)));
+  $('help').showModal();
+};
 $('add').onclick = () => run('Ajout', async () => { dir = await api('add') || dir; });
 $('remove').onclick = () => run('Retrait', () => api('remove', dir));
 $('slug').onclick = () => api('open', 'https://github.com/' + st.slug);
@@ -89,7 +120,7 @@ document.querySelectorAll('#prefix,#type,[name=os]').forEach(c => c.onchange = s
 $('wf').onclick = () => run('Workflow (pense à le commiter)', () => api('workflow', dir));
 $('release').onclick = () => {
   const tag = nextTag();
-  if (confirm(`Créer et pousser le tag ${tag} ? GitHub lancera le build.`)) run('Publication ' + tag, () => api('release', dir, tag));
+  if (confirm(`Publier ${tag} ? La version de package.json sera mise à jour si besoin, puis GitHub lancera le build.`)) run('Publication ' + tag, () => api('release', dir, tag));
 };
 
 $('account').onclick = () => S.user ? run('Déconnexion', () => api('logout')) : $('login').showModal();
