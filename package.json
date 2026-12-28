@@ -1,6 +1,6 @@
 {
   "name": "quai",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Gestionnaire de dépôts GitHub par projet",
   "main": "main.js",
   "scripts": {
