@@ -29,24 +29,30 @@ textarea{width:100%;min-height:70px}
 #log{white-space:pre-wrap;margin-top:14px;color:var(--mute)}#log.err{color:#d4483b}
 dialog{background:var(--bg);color:var(--ink);border:1px solid var(--line);border-radius:10px;width:440px}
 #help{width:600px;max-height:85vh}#help li{margin-bottom:4px}summary{cursor:pointer;font-weight:600;padding:6px 0}
+#log.err{position:fixed;left:256px;right:16px;bottom:16px;max-height:40vh;overflow:auto;background:var(--card);border:2px solid #d4483b;border-radius:8px;padding:12px;cursor:pointer}
+#diff,#wiki{width:760px;max-width:92vw;max-height:85vh}#diffText{font:12px/1.5 Consolas,monospace;white-space:pre-wrap;word-break:break-all}
+.plus{color:#2e9e6b}.minus{color:#d4483b}.cmd{display:grid;grid-template-columns:1fr 1fr auto;gap:10px;align-items:center;padding:4px 0}
+#path{color:var(--mute);word-break:break-all}#files span{cursor:pointer}#files span:hover{text-decoration:underline}
 [hidden]{display:none!important}
 </style></head><body>
 <aside>
   <div id="brand"><img src="icon.png" alt="" width="52"><picture><source srcset="mot-clair.png" media="(prefers-color-scheme: dark)"><img src="mot.png" alt="Quai" height="38"></picture></div>
   <div class="row"><button id="account"></button></div>
   <div id="projects"></div>
-  <div class="row"><button id="add">Ajouter un dossier</button><button id="cloneBtn">Cloner un dépôt</button><button id="helpBtn">Aide et guide</button></div>
+  <div class="row"><button id="add">Ajouter un dossier</button><button id="cloneBtn">Cloner un dépôt</button><button id="helpBtn">Aide et guide</button><button id="wikiBtn">Commandes Git</button></div>
 </aside>
 <main>
   <p id="empty">Ajoute un dossier de projet ou clone un dépôt pour commencer.</p>
   <div id="work" hidden>
     <h1 id="title"></h1>
-    <div class="row"><span id="branch"></span><button id="slug"></button><select id="vis"><option value="private">Privé</option><option value="public">Public</option></select><button id="publish">Créer le dépôt GitHub</button><button id="visibility"></button><button id="remove">Retirer de la liste</button></div>
+    <div class="row"><small id="path"></small><button id="folder">Ouvrir le dossier</button></div>
+    <div class="row"><span id="branch"></span><select id="branches"></select><input id="branchName" size="14" placeholder="Nouvelle branche"><button id="newBranch">Créer</button><button id="slug"></button><select id="vis"><option value="private">Privé</option><option value="public">Public</option></select><button id="publish">Créer le dépôt GitHub</button><button id="visibility"></button><button id="remove">Retirer de la liste</button></div>
     <div id="rail"><div><b id="rFiles"></b>à commiter</div><div><b id="rAhead"></b>à pousser</div><div><b id="rTag"></b>dernier tag</div><div><b id="rBuild"></b>dernier build</div></div>
     <div class="cols">
       <section><h2>Changements</h2><div id="files"></div>
         <textarea id="message" placeholder="Décris tes changements"></textarea>
         <div class="row"><button id="refresh">Statut</button><button id="pull">Pull</button><button id="commit">Commit</button><button id="push">Push</button><button id="both" class="go">Commit et push</button></div>
+        <details><summary>Historique</summary><ul id="history"></ul></details>
       </section>
       <section><h2>Version et installateurs</h2>
         <div class="row">Préfixe du tag <input id="prefix" size="4" placeholder="v" title="Lettres seulement : le numéro de version s’ajoute tout seul."><select id="bump"><option value="patch">Correctif</option><option value="minor">Mineure</option><option value="major">Majeure</option></select></div>
@@ -75,5 +81,8 @@ dialog{background:var(--bg);color:var(--ink);border:1px solid var(--line);border
 <details><summary>Projet qui a déjà son workflow</summary><p>Ne crée pas de nouveau workflow : « Commit et push », puis « Publier ».</p></details>
 <details><summary>Un message rouge ?</summary><p>Lis la première ligne, vérifie que tu es connecté, puis clique sur « Statut ».</p></details>
 <button>Fermer</button></form></dialog>
+<dialog id="diff"><form method="dialog"><h2 id="diffTitle"></h2><div id="diffText"></div><button>Fermer</button></form></dialog>
+<dialog id="wiki"><form method="dialog"><h2>Commandes Git et GitHub</h2><input id="search" placeholder="Chercher : annuler, branche, tag…" size="36"><div id="cmds"></div><button>Fermer</button></form></dialog>
 <script src="renderer.js"></script>
+<script src="wiki.js"></script>
 </body></html>

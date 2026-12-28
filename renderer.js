@@ -1,7 +1,14 @@
 const $ = id => document.getElementById(id);
 const el = (tag, text, props) => Object.assign(document.createElement(tag), { textContent: text }, props);
 const off = new Set();
-let S, dir, st;
+let S, dir, st, watch = 0;
+const hints = [
+  [/rejected|non-fast-forward|fetch first/, 'GitHub a des changements que tu n’as pas : clique sur « Pull », puis recommence.'],
+  [/Authentication failed|Bad credentials/, 'Connexion refusée : déconnecte-toi puis reconnecte-toi.'],
+  [/already exists/, 'Ce nom existe déjà (tag ou branche).'],
+  [/conflict/i, 'Conflit : corrige les fichiers signalés, puis commit.'],
+  [/would be overwritten/, 'Commite tes changements avant de continuer.']
+];
 const current = () => S.projects.find(p => p.dir === dir);
 
 function log(text, error) { $('log').textContent = text; $('log').className = error ? 'err' : ''; }
@@ -9,7 +16,10 @@ async function run(label, fn) {
   document.body.classList.add('busy');
   log(label + '…');
   try { await fn(); log(label + ' : terminé.'); }
-  catch (e) { log(e.message.replace(/^Error invoking.*?Error: /, ''), true); }
+  catch (e) {
+    const raw = e.message.replace(/^Error invoking.*?Error: /, ''), hint = hints.find(h => h[0].test(raw));
+    log((hint ? hint[1] + '\n\n' : '') + raw, true);
+  }
   finally { document.body.classList.remove('busy'); await load().catch(e => log(e.message, true)); }
 }
 
@@ -20,16 +30,18 @@ async function load() {
   if (!current()) dir = S.projects[0]?.dir;
   $('projects').replaceChildren(...S.projects.map(p => el('button', p.name, {
     className: p.dir === dir ? 'active' : '', title: p.dir,
-    onclick: () => { dir = p.dir; off.clear(); $('message').value = ''; load().catch(e => log(e.message, true)); }
+    onclick: () => { dir = p.dir; st = null; off.clear(); $('message').value = ''; load().catch(e => log(e.message, true)); }
   })));
   $('work').hidden = !dir;
   $('empty').hidden = !!dir;
   if (!dir) return;
   const p = current();
-  st = null;
   st = await api('status', dir);
+  $('path').textContent = dir;
+  $('branches').replaceChildren(...st.branches.map(b => el('option', b, { selected: b === st.branch })));
+  $('history').replaceChildren(...st.history.map(l => el('li', l)));
   $('title').textContent = p.name;
-  $('branch').textContent = `Branche ${st.branch}` + (st.behind ? `, ${st.behind} commit(s) à récupérer` : '');
+  $('branch').textContent = 'Branche' + (st.behind ? `, ${st.behind} commit(s) à récupérer` : '');
   $('slug').textContent = st.slug || '';
   $('slug').hidden = !st.slug;
   $('publish').hidden = $('vis').hidden = !!st.remote;
@@ -47,7 +59,7 @@ async function load() {
   $('files').replaceChildren(...st.files.map(f => {
     const label = el('label', '');
     const box = el('input', '', { type: 'checkbox', checked: !off.has(f.path), onchange: () => box.checked ? off.delete(f.path) : off.add(f.path) });
-    label.append(box, el('small', names[f.code.trim()[0]] || f.code), el('span', f.path));
+    label.append(box, el('small', names[f.code.trim()[0]] || f.code), el('span', f.path, { title: 'Voir les changements', onclick: e => { e.preventDefault(); showDiff(f); } }));
     return label;
   }));
   if (!st.files.length) $('files').textContent = 'Rien à commiter.';
@@ -87,6 +99,12 @@ function nextSteps() {
 }
 function showTag() { if (st) $('release').textContent = 'Publier ' + nextTag(); }
 
+async function showDiff(f) {
+  const text = await api('diff', dir, f.path, f.code === '??').catch(e => e.message);
+  $('diffTitle').textContent = f.path;
+  $('diffText').replaceChildren(...text.split('\n').map(l => el('div', l || ' ', { className: l[0] === '+' ? 'plus' : l[0] === '-' ? 'minus' : '' })));
+  $('diff').showModal();
+}
 async function commit() {
   const files = st.files.filter(f => !off.has(f.path));
   await api('commit', dir, files, $('message').value, files.length === st.files.length);
@@ -96,7 +114,20 @@ $('refresh').onclick = () => run('Statut', async () => {});
 $('pull').onclick = () => run('Pull', () => api('pull', dir));
 $('commit').onclick = () => run('Commit', commit);
 $('push').onclick = () => run('Push', () => api('push', dir));
-$('both').onclick = () => run('Commit et push', async () => { await commit(); await api('push', dir); });
+$('both').onclick = () => run('Commit et push', async () => { if (st.files.length) await commit(); await api('push', dir); });
+$('folder').onclick = () => api('folder', dir);
+$('branches').onchange = () => run('Changement de branche', () => api('switchBranch', dir, $('branches').value));
+$('newBranch').onclick = () => run('Nouvelle branche', async () => {
+  const name = $('branchName').value.trim();
+  if (!name) throw new Error('Écris le nom de la branche.');
+  await api('switchBranch', dir, name, true);
+  $('branchName').value = '';
+});
+$('log').onclick = () => log('');
+// Actualise au retour sur la fenêtre, sauf pendant une action.
+window.onfocus = () => {
+  if (!document.body.classList.contains('busy') && !document.querySelector('dialog[open]')) load().catch(e => log(e.message, true));
+};
 $('publish').onclick = () => run('Création du dépôt', () => api('publish', dir, $('vis').value === 'private'));
 $('visibility').onclick = () => {
   const priv = !st.priv;
@@ -120,7 +151,7 @@ document.querySelectorAll('#prefix,#type,[name=os]').forEach(c => c.onchange = s
 $('wf').onclick = () => run('Workflow (pense à le commiter)', () => api('workflow', dir));
 $('release').onclick = () => {
   const tag = nextTag();
-  if (confirm(`Publier ${tag} ? La version de package.json sera mise à jour si besoin, puis GitHub lancera le build.`)) run('Publication ' + tag, () => api('release', dir, tag));
+  if (confirm(`Publier ${tag} ? La version de package.json sera mise à jour si besoin, puis GitHub lancera le build.`)) run('Publication ' + tag, async () => { await api('release', dir, tag, st.lastTag); watch = Date.now() + 180000; });
 };
 
 $('account').onclick = () => S.user ? run('Déconnexion', () => api('logout')) : $('login').showModal();
@@ -152,7 +183,7 @@ $('cloneBtn').onclick = () => run('Liste des dépôts', async () => {
 
 // Suit les builds en cours sans toucher au message ni aux cases cochées.
 setInterval(async () => {
-  if (st?.runs.some(r => r.status !== 'completed')) {
+  if (st && (Date.now() < watch || st.runs.some(r => r.status !== 'completed'))) {
     const id = dir, fresh = await api('status', id).catch(() => null);
     if (fresh && id === dir) { st.runs = fresh.runs; showRuns(); }
   }

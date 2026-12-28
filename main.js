@@ -1,4 +1,4 @@
-const { app, BrowserWindow, ipcMain, dialog, shell, safeStorage } = require('electron');
+const { app, BrowserWindow, ipcMain, dialog, shell, safeStorage, clipboard } = require('electron');
 const { execFile } = require('child_process');
 const fs = require('fs');
 const path = require('path');
@@ -17,7 +17,7 @@ function git(cwd, ...args) {
     GIT_CONFIG_KEY_0: 'http.https://github.com/.extraheader',
     GIT_CONFIG_VALUE_0: 'AUTHORIZATION: basic ' + Buffer.from('x-access-token:' + token).toString('base64')
   });
-  return new Promise((ok, ko) => execFile('git', ['--literal-pathspecs', ...args], { cwd, env, maxBuffer: 2e7 },
+  return new Promise((ok, ko) => execFile('git', args, { cwd, env, maxBuffer: 2e7 },
     (e, out, err) => e ? ko(new Error((err || out || e.message).trim())) : ok(out)));
 }
 
@@ -60,17 +60,28 @@ const workflows = dir => has(dir, '.github/workflows') ? fs.readdirSync(path.joi
 const slugOf = async dir => (await git(dir, 'remote', 'get-url', 'origin').catch(() => '')).trim().match(/github\.com[:/](.+?\/.+?)(?:\.git)?\/?$/)?.[1];
 const semver = (tag, prefix) => tag.startsWith(prefix) && /^\d+\.\d+(\.\d+)?$/.test(tag.slice(prefix.length)) ? tag.slice(prefix.length).split('.').map(Number) : null;
 const compare = (a, b) => a[0] - b[0] || a[1] - b[1] || (a[2] || 0) - (b[2] || 0);
-const pkgVersion = dir => { try { return JSON.parse(read(dir, 'package.json')).version || ''; } catch { return ''; } };
-function setVersion(dir, v) {
-  if (!pkgVersion(dir) || pkgVersion(dir) === v) return false;
-  fs.writeFileSync(path.join(dir, 'package.json'), read(dir, 'package.json').replace(/("version"\s*:\s*")[^"]*(")/, (m, a, b) => a + v + b));
-  if (has(dir, 'package-lock.json')) {
+// Fichiers qui portent un numéro de version, y compris dans un monorepo.
+const versionFiles = async dir => (await git(dir, 'ls-files')).split('\n')
+  .filter(f => /(^|\/)(package\.json|tauri\.conf\.json|Cargo\.toml)$/.test(f) && !f.includes('node_modules/'));
+const VERSION = f => f.endsWith('.toml') ? /^(version\s*=\s*")([^"]*)(")/m : /("version"\s*:\s*")([^"]*)(")/;
+const versionOf = (dir, f) => read(dir, f).match(VERSION(f))?.[2] || '';
+async function appVersion(dir) {
+  return (await versionFiles(dir)).filter(f => f === 'package.json' || f.endsWith('tauri.conf.json'))
+    .map(f => versionOf(dir, f)).filter(v => /^\d+\.\d+\.\d+$/.test(v))
+    .sort((a, b) => compare(b.split('.').map(Number), a.split('.').map(Number)))[0] || '';
+}
+async function setVersion(dir, v, previous) {
+  const files = await versionFiles(dir);
+  let targets = previous ? files.filter(f => versionOf(dir, f) === previous) : files.filter(f => f === 'package.json' && versionOf(dir, f));
+  targets = targets.filter(f => versionOf(dir, f) !== v);
+  for (const f of targets) fs.writeFileSync(path.join(dir, f), read(dir, f).replace(VERSION(f), (m, a, old, b) => a + v + b));
+  if (targets.includes('package.json') && has(dir, 'package-lock.json')) {
     const lock = JSON.parse(read(dir, 'package-lock.json'));
     lock.version = v;
     if (lock.packages?.['']) lock.packages[''].version = v;
     fs.writeFileSync(path.join(dir, 'package-lock.json'), JSON.stringify(lock, null, 2) + '\n');
   }
-  return true;
+  return targets.length;
 }
 
 function register(dir) {
@@ -254,7 +265,9 @@ const actions = {
     const api = slug && token;
     const runs = api ? await gh(`/repos/${slug}/actions/runs?per_page=5`).then(d => d.workflow_runs, () => []) : [];
     const priv = api ? await gh(`/repos/${slug}`).then(d => d.private, () => null) : null;
-    return { files, ahead, behind, branch, lastTag: tags[0] || '', remote, slug, runs, priv, pkg: pkgVersion(dir), workflows: workflows(dir) };
+    return { files, ahead, behind, branch, lastTag: tags[0] || '', remote, slug, runs, priv, pkg: await appVersion(dir), workflows: workflows(dir),
+      history: (await git(dir, 'log', '-15', '--date=short', '--pretty=format:%ad  %h  %s%d').catch(() => '')).split('\n').filter(Boolean),
+      branches: (await git(dir, 'branch', '--format=%(refname:short)')).split('\n').filter(Boolean) };
   },
   async commit(dir, files, message, all) {
     project(dir);
@@ -268,8 +281,8 @@ const actions = {
       return git(dir, 'commit', '-m', message);
     }
     const add = files.filter(f => f.code[1] !== ' ').map(f => f.path);
-    if (add.length) await git(dir, 'add', '-A', '--', ...add);
-    await git(dir, 'commit', '-m', message, '--', ...files.flatMap(f => f.code[0] === 'R' ? [f.from, f.path] : [f.path]));
+    if (add.length) await git(dir, '--literal-pathspecs', 'add', '-A', '--', ...add);
+    await git(dir, '--literal-pathspecs', 'commit', '-m', message, '--', ...files.flatMap(f => f.code[0] === 'R' ? [f.from, f.path] : [f.path]));
   },
   async pull(dir) {
     project(dir);
@@ -310,16 +323,25 @@ const actions = {
     const slug = await slugOf(dir);
     if (p.type === 'web' && slug) await gh(`/repos/${slug}/pages`, { build_type: 'workflow' }).catch(() => {});
   },
-  async release(dir, tag) {
+  async release(dir, tag, previous) {
     const p = project(dir);
     if (!(await git(dir, 'ls-files', '.github/workflows'))) throw new Error('Crée le workflow et commite-le avant de publier.');
-    if (await git(dir, 'status', '--porcelain')) throw new Error('Commite tes changements avant de publier.');
+    const dirty = await git(dir, 'status', '--porcelain');
+    if (dirty) throw new Error('Commite ces fichiers avant de publier :\n' + dirty.split('\n').slice(0, 8).join('\n'));
     const v = tag.slice(p.prefix.length);
-    if (setVersion(dir, v)) await git(dir, 'commit', '-am', 'Version ' + v);
+    if (await setVersion(dir, v, previous.slice(p.prefix.length))) await git(dir, 'commit', '-am', 'Version ' + v);
     await git(dir, 'push', '-u', 'origin', 'HEAD');
     await git(dir, 'tag', '-a', tag, '-m', tag);
     await git(dir, 'push', 'origin', tag).catch(async e => { await git(dir, 'tag', '-d', tag); throw e; });
   },
+  async diff(dir, file, untracked) {
+    project(dir);
+    const text = untracked ? read(dir, file) : await git(dir, '--literal-pathspecs', 'diff', 'HEAD', '--', file);
+    return text.includes('\0') ? 'Fichier binaire.' : text.slice(0, 40000);
+  },
+  switchBranch: (dir, name, create) => git(project(dir).dir, 'switch', ...(create ? ['-c'] : []), name),
+  folder: dir => shell.openPath(project(dir).dir),
+  copy: text => clipboard.writeText(text),
   open: url => { if (url.startsWith('https://github.com/')) shell.openExternal(url); }
 };
 
